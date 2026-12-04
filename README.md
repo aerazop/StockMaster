@@ -48,6 +48,15 @@ http://localhost:3000/docs
 
 Nunca subir contrasenas reales, archivos .env o claves JWT al repositorio.
 
+## Limite de solicitudes
+
+El limite global predeterminado es de 100 solicitudes por minuto por IP y ruta.
+El inicio de sesion (`POST /api/auth/login`) permite 5 intentos por minuto por
+IP. Ambos limites y sus ventanas se pueden ajustar en `.env` con
+`RATE_LIMIT_LIMIT`, `RATE_LIMIT_TTL_MS`, `LOGIN_RATE_LIMIT_LIMIT` y
+`LOGIN_RATE_LIMIT_TTL_MS` (ventanas expresadas en milisegundos). Al exceder un
+limite, la API responde `429 Too Many Requests` e incluye `Retry-After`.
+
 ## Base de datos
 
 La configuracion y el esquema SQL deben prepararse localmente.

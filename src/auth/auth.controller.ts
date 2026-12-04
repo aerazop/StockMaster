@@ -1,10 +1,12 @@
 import { Controller, Post, Get, Body, Req, HttpCode } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from '../dto/register.dto';
 import { LoginDto } from '../dto/login.dto';
 import { Public } from '../security/decorators/public.decorator';
 import { User } from '../entities/usuario.entity';
+import { readRateLimitConfig } from '../config/rate-limit.config';
 
 @ApiTags('Autenticación')
 @Controller('auth')
@@ -26,6 +28,12 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(200)
+  @Throttle({
+    default: {
+      limit: () => readRateLimitConfig(process.env).LOGIN_RATE_LIMIT_LIMIT,
+      ttl: () => readRateLimitConfig(process.env).LOGIN_RATE_LIMIT_TTL_MS,
+    },
+  })
   login(
     @Body() dto: LoginDto,
   ) {
