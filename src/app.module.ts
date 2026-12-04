@@ -1,8 +1,13 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { databaseOptions } from './config/database.config';
+import {
+  generateRateLimitKey,
+  readRateLimitConfig,
+} from './config/rate-limit.config';
 import { JwtAuthGuard } from './security/guards/jwt-auth.guard';
 import { RolesGuard } from './security/guards/roles.guard';
 import { AuthModule } from './auth/auth.module';
@@ -24,8 +29,24 @@ import { InventarioModule } from './inventario/inventario.module';
           );
         }
 
-        return env;
+        return {
+          ...env,
+          ...readRateLimitConfig(env),
+        };
       },
+    }),
+
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          {
+            limit: config.getOrThrow<number>('RATE_LIMIT_LIMIT'),
+            ttl: config.getOrThrow<number>('RATE_LIMIT_TTL_MS'),
+          },
+        ],
+        generateKey: generateRateLimitKey,
+      }),
     }),
 
     // Configura la conexión con MySQL mediante TypeORM
@@ -44,6 +65,11 @@ import { InventarioModule } from './inventario/inventario.module';
 
   // Activa la autenticación JWT para las rutas protegidas
   providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
