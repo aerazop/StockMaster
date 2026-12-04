@@ -1,4 +1,5 @@
-import { Injectable, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { User, Role } from '../entities/usuario.entity';
 import { Category } from '../entities/categoria.entity';
@@ -9,6 +10,7 @@ import { UpdateProductDto } from '../dto/update-product.dto';
 import { CreateMovementDto } from '../dto/create-movement.dto';
 import { PageDto } from '../dto/page.dto';
 import { handleUnique } from '../auth/auth.service';
+import { MailService } from '../notificaciones/mail.service';
 
 // Calcula el nuevo stock y evita cantidades inválidas o existencias negativas
 export function nextStock(
@@ -44,7 +46,14 @@ export function nextStock(
 
 @Injectable()
 export class InventoryService {
-  constructor(private db: DataSource) {}
+  private readonly logger = new Logger(InventoryService.name);
+
+  constructor(
+    private db: DataSource,
+    private readonly mail: MailService,
+    // RF-04: Obtiene el umbral desde las variables de entorno
+    private readonly config: ConfigService,
+  ) {}
 
   // Registra categorías y permite consultarlas por páginas
   async createCategory(nombre: string) {
@@ -156,9 +165,22 @@ export class InventoryService {
     });
   }
 
-  // Registra entradas y salidas actualizando el stock en una sola transacción
+  // Registra entradas y salidas y detecta el cruce del umbral
   async movement(dto: CreateMovementDto, usuarioId: number) {
-    return this.db.transaction(async manager => {
+    // RF-04: Lee y valida el umbral configurado
+    const umbral = Number(
+      this.config.get('LOW_STOCK_THRESHOLD') ?? 10,
+    );
+
+    if (
+      !Number.isInteger(umbral) ||
+      umbral < 0 ||
+      umbral > 2147483647
+    ) {
+      throw new Error('LOW_STOCK_THRESHOLD inválido');
+    }
+
+    const transactionResult = await this.db.transaction(async manager => {
       const product = await manager.findOne(Product, {
         where: {
           id: dto.productoId,
@@ -171,11 +193,20 @@ export class InventoryService {
         throw new NotFoundException('Producto no encontrado');
       }
 
+      // Conserva el stock anterior para comparar ambos valores
+      const stockAnterior = product.stock;
+
       product.stock = nextStock(
         product.stock,
         dto.tipo,
         dto.cantidad,
       );
+
+      // Alerta solamente cuando una salida cruza el umbral
+      const alertarStockBajo =
+        dto.tipo === MovementType.SALIDA &&
+        stockAnterior > umbral &&
+        product.stock <= umbral;
 
       await manager.save(product);
 
@@ -190,8 +221,85 @@ export class InventoryService {
       return {
         ...movement,
         stockActual: product.stock,
+        alertarStockBajo,
       };
     });
+
+    // El indicador de alerta es interno y no se devuelve en la API
+    const { alertarStockBajo, ...result } = transactionResult;
+
+    // RF-03: Envía el comprobante después de confirmar la transacción
+    try {
+      const user = await this.db.getRepository(User).findOneBy({
+        id: usuarioId,
+      });
+
+      const product = await this.db.getRepository(Product).findOneBy({
+        id: dto.productoId,
+      });
+
+      if (!user || !product) {
+        throw new Error('No se encontraron los datos del comprobante');
+      }
+
+      // Obtiene el destinatario de MySQL, no del Body de Swagger
+      await this.mail.sendMovementReceipt({
+        movimientoId: result.id,
+        tipo: dto.tipo,
+        producto: product.nombre,
+        cantidad: dto.cantidad,
+        stockActual: result.stockActual,
+        fecha: result.fecha,
+        responsable: user.nombre,
+        destinatario: user.email,
+      });
+    } catch (error) {
+      // Un fallo SMTP no revierte el movimiento registrado
+      this.logger.error(
+        'No se pudo enviar el comprobante de movimiento',
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+
+    // RF-04: Notifica a los ADMIN cuando el stock cruza el umbral
+    if (alertarStockBajo) {
+      try {
+        const product = await this.db.getRepository(Product).findOne({
+          where: { id: dto.productoId },
+          relations: { categoria: true },
+        });
+
+        if (!product) {
+          throw new Error('Producto no encontrado para la alerta');
+        }
+
+        // Consulta los administradores registrados en MySQL
+        const administradores = await this.db.getRepository(User).find({
+          where: { rol: Role.ADMIN },
+        });
+
+        const destinatarios = administradores.map(
+          admin => admin.email,
+        );
+
+        await this.mail.sendLowStockAlert({
+          movimientoId: result.id,
+          producto: product.nombre,
+          categoria: product.categoria.nombre,
+          stockActual: result.stockActual,
+          umbral,
+          destinatarios,
+        });
+      } catch (error) {
+        // El fallo de la alerta tampoco modifica el inventario
+        this.logger.error(
+          'No se pudo enviar la alerta de stock bajo',
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
+
+    return result;
   }
 
   // Consulta el historial de movimientos con sus productos y responsables
