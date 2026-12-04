@@ -1,4 +1,5 @@
 import { Injectable, ConflictException, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { User, Role } from '../entities/usuario.entity';
 import { Category } from '../entities/categoria.entity';
@@ -50,6 +51,8 @@ export class InventoryService {
   constructor(
     private db: DataSource,
     private readonly mail: MailService,
+    // RF-04: Obtiene el umbral desde las variables de entorno
+    private readonly config: ConfigService,
   ) {}
 
   // Registra categorías y permite consultarlas por páginas
@@ -162,9 +165,22 @@ export class InventoryService {
     });
   }
 
-  // Registra entradas y salidas actualizando el stock en una sola transacción
+  // Registra entradas y salidas y detecta el cruce del umbral
   async movement(dto: CreateMovementDto, usuarioId: number) {
-    const result = await this.db.transaction(async manager => {
+    // RF-04: Lee y valida el umbral configurado
+    const umbral = Number(
+      this.config.get('LOW_STOCK_THRESHOLD') ?? 10,
+    );
+
+    if (
+      !Number.isInteger(umbral) ||
+      umbral < 0 ||
+      umbral > 2147483647
+    ) {
+      throw new Error('LOW_STOCK_THRESHOLD inválido');
+    }
+
+    const transactionResult = await this.db.transaction(async manager => {
       const product = await manager.findOne(Product, {
         where: {
           id: dto.productoId,
@@ -177,11 +193,20 @@ export class InventoryService {
         throw new NotFoundException('Producto no encontrado');
       }
 
+      // Conserva el stock anterior para comparar ambos valores
+      const stockAnterior = product.stock;
+
       product.stock = nextStock(
         product.stock,
         dto.tipo,
         dto.cantidad,
       );
+
+      // Alerta solamente cuando una salida cruza el umbral
+      const alertarStockBajo =
+        dto.tipo === MovementType.SALIDA &&
+        stockAnterior > umbral &&
+        product.stock <= umbral;
 
       await manager.save(product);
 
@@ -196,10 +221,14 @@ export class InventoryService {
       return {
         ...movement,
         stockActual: product.stock,
+        alertarStockBajo,
       };
     });
 
-    // Envía el comprobante únicamente después de guardar el movimiento
+    // El indicador de alerta es interno y no se devuelve en la API
+    const { alertarStockBajo, ...result } = transactionResult;
+
+    // RF-03: Envía el comprobante después de confirmar la transacción
     try {
       const user = await this.db.getRepository(User).findOneBy({
         id: usuarioId,
@@ -213,17 +242,14 @@ export class InventoryService {
         throw new Error('No se encontraron los datos del comprobante');
       }
 
-      // Obtiene el destinatario de MySQL y no del Body de Swagger
+      // Obtiene el destinatario de MySQL, no del Body de Swagger
       await this.mail.sendMovementReceipt({
         movimientoId: result.id,
         tipo: dto.tipo,
         producto: product.nombre,
         cantidad: dto.cantidad,
         stockActual: result.stockActual,
-
-        // Utiliza la fecha registrada para este movimiento en MySQL
         fecha: result.fecha,
-
         responsable: user.nombre,
         destinatario: user.email,
       });
@@ -233,6 +259,44 @@ export class InventoryService {
         'No se pudo enviar el comprobante de movimiento',
         error instanceof Error ? error.stack : String(error),
       );
+    }
+
+    // RF-04: Notifica a los ADMIN cuando el stock cruza el umbral
+    if (alertarStockBajo) {
+      try {
+        const product = await this.db.getRepository(Product).findOne({
+          where: { id: dto.productoId },
+          relations: { categoria: true },
+        });
+
+        if (!product) {
+          throw new Error('Producto no encontrado para la alerta');
+        }
+
+        // Consulta los administradores registrados en MySQL
+        const administradores = await this.db.getRepository(User).find({
+          where: { rol: Role.ADMIN },
+        });
+
+        const destinatarios = administradores.map(
+          admin => admin.email,
+        );
+
+        await this.mail.sendLowStockAlert({
+          movimientoId: result.id,
+          producto: product.nombre,
+          categoria: product.categoria.nombre,
+          stockActual: result.stockActual,
+          umbral,
+          destinatarios,
+        });
+      } catch (error) {
+        // El fallo de la alerta tampoco modifica el inventario
+        this.logger.error(
+          'No se pudo enviar la alerta de stock bajo',
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
     }
 
     return result;
