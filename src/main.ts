@@ -1,13 +1,18 @@
-
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { createCorsOptions } from './config/cors.config';
 
 async function bootstrap() {
   // Inicia NestJS utilizando el módulo principal
   const app = await NestFactory.create(AppModule);
+
+  // RNF-02: Aplica la política CORS configurada en .env
+  app.enableCors(
+    createCorsOptions(process.env.CORS_ORIGINS ?? ''),
+  );
 
   // Agrega /api al inicio de todos los endpoints
   app.setGlobalPrefix('api');
