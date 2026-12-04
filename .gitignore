@@ -1,0 +1,13 @@
+﻿node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+
+/src/seed.ts
+/docker-compose.yml
+/schema.sql
+/.env.example
+/README.md
