@@ -1,4 +1,4 @@
-import { Injectable, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { User, Role } from '../entities/usuario.entity';
 import { Category } from '../entities/categoria.entity';
@@ -9,6 +9,7 @@ import { UpdateProductDto } from '../dto/update-product.dto';
 import { CreateMovementDto } from '../dto/create-movement.dto';
 import { PageDto } from '../dto/page.dto';
 import { handleUnique } from '../auth/auth.service';
+import { MailService } from '../notificaciones/mail.service';
 
 // Calcula el nuevo stock y evita cantidades inválidas o existencias negativas
 export function nextStock(
@@ -44,7 +45,12 @@ export function nextStock(
 
 @Injectable()
 export class InventoryService {
-  constructor(private db: DataSource) {}
+  private readonly logger = new Logger(InventoryService.name);
+
+  constructor(
+    private db: DataSource,
+    private readonly mail: MailService,
+  ) {}
 
   // Registra categorías y permite consultarlas por páginas
   async createCategory(nombre: string) {
@@ -158,7 +164,7 @@ export class InventoryService {
 
   // Registra entradas y salidas actualizando el stock en una sola transacción
   async movement(dto: CreateMovementDto, usuarioId: number) {
-    return this.db.transaction(async manager => {
+    const result = await this.db.transaction(async manager => {
       const product = await manager.findOne(Product, {
         where: {
           id: dto.productoId,
@@ -192,6 +198,44 @@ export class InventoryService {
         stockActual: product.stock,
       };
     });
+
+    // Envía el comprobante únicamente después de guardar el movimiento
+    try {
+      const user = await this.db.getRepository(User).findOneBy({
+        id: usuarioId,
+      });
+
+      const product = await this.db.getRepository(Product).findOneBy({
+        id: dto.productoId,
+      });
+
+      if (!user || !product) {
+        throw new Error('No se encontraron los datos del comprobante');
+      }
+
+      // Obtiene el destinatario de MySQL y no del Body de Swagger
+      await this.mail.sendMovementReceipt({
+        movimientoId: result.id,
+        tipo: dto.tipo,
+        producto: product.nombre,
+        cantidad: dto.cantidad,
+        stockActual: result.stockActual,
+
+        // Utiliza la fecha registrada para este movimiento en MySQL
+        fecha: result.fecha,
+
+        responsable: user.nombre,
+        destinatario: user.email,
+      });
+    } catch (error) {
+      // Un fallo SMTP no revierte el movimiento registrado
+      this.logger.error(
+        'No se pudo enviar el comprobante de movimiento',
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+
+    return result;
   }
 
   // Consulta el historial de movimientos con sus productos y responsables
