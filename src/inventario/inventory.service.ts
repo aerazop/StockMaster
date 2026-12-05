@@ -226,11 +226,13 @@ export class InventoryService {
         ...movement,
         stockActual: product.stock,
         alertarStockBajo,
+        nombreProducto: product.nombre,
       };
     });
 
     // El indicador de alerta es interno y no se devuelve en la API
-    const { alertarStockBajo, ...result } = transactionResult;
+    const { alertarStockBajo, nombreProducto, ...result } =
+      transactionResult;
 
     // RF-01: Avisa en vivo solo cuando la transacción ya se confirmó
     try {
@@ -242,6 +244,19 @@ export class InventoryService {
         stockActual: result.stockActual,
         fecha: result.fecha,
       });
+
+      // RF-02: Toda salida que deje el stock en el umbral o menos alerta
+      if (
+        dto.tipo === MovementType.SALIDA &&
+        result.stockActual <= umbral
+      ) {
+        await this.realtime?.publishLowStock({
+          productoId: dto.productoId,
+          nombre: nombreProducto,
+          stockActual: result.stockActual,
+          umbral,
+        });
+      }
     } catch (error) {
       // Un fallo del aviso en vivo no revierte el movimiento
       this.logger.error(
