@@ -226,20 +226,24 @@ export class InventoryService {
         ...movement,
         stockActual: product.stock,
         alertarStockBajo,
+        nombreProducto: product.nombre,
       };
     });
 
     // El indicador de alerta es interno y no se devuelve en la API
-    const { alertarStockBajo, ...result } = transactionResult;
+    const { alertarStockBajo, nombreProducto, ...result } =
+      transactionResult;
 
     // RF-01: Avisa en vivo solo cuando la transacción ya se confirmó
     try {
       await this.realtime?.publishStock({
         movimientoId: result.id,
         productoId: dto.productoId,
+        nombre: nombreProducto,
         tipo: dto.tipo,
         cantidad: dto.cantidad,
         stockActual: result.stockActual,
+        usuarioId,
         fecha: result.fecha,
       });
     } catch (error) {

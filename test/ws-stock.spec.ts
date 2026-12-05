@@ -65,9 +65,11 @@ describe('RF-01 - WebSockets: conexión, presencia y stock en vivo', () => {
     await ws.gateway.publishStock({
       movimientoId: 1,
       productoId: 1,
+      nombre: 'Arroz',
       tipo: MovementType.ENTRADA,
       cantidad: 1,
       stockActual: 1,
+      usuarioId: 2,
       fecha: new Date(),
     });
     await wait();
@@ -132,7 +134,9 @@ describe('RF-01 - WebSockets: conexión, presencia y stock en vivo', () => {
         expect.objectContaining({
           movimientoId: 20,
           productoId: 1,
+          nombre: 'Arroz',
           stockActual: 25,
+          responsable: { id: 2, nombre: 'Bodega' },
         }),
       ]);
     }

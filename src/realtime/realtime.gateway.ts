@@ -16,9 +16,11 @@ import { MovementType } from '../entities/movimiento.entity';
 export interface StockUpdate {
   movimientoId: number;
   productoId: number;
+  nombre: string;
   tipo: MovementType;
   cantidad: number;
   stockActual: number;
+  usuarioId: number;
   fecha: Date;
 }
 
@@ -159,9 +161,16 @@ export class RealtimeGateway
   }
 
   // RF-01: Envía el stock resultante a todos los usuarios conectados
-  async publishStock(update: StockUpdate) {
+  async publishStock({ usuarioId, ...update }: StockUpdate) {
     await this.syncRoles();
-    this.server.emit('inventory:stock-updated', update);
+
+    // Del responsable solo se publican el identificador y el nombre
+    const user = await this.users.findOneBy({ id: usuarioId });
+
+    this.server.emit('inventory:stock-updated', {
+      ...update,
+      responsable: { id: usuarioId, nombre: user?.nombre ?? null },
+    });
   }
 
   // RF-01: Envía la lista de usuarios en línea únicamente a los ADMIN
