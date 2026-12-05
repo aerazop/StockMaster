@@ -219,6 +219,9 @@ export class InventoryService {
         manager.create(Movement, {
           ...dto,
           usuarioId,
+          // La fecha la fija la API: la hora por defecto de MySQL es local
+          // y la conexion la interpretaria como UTC
+          fecha: new Date(),
         }),
       );
 
