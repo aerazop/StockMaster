@@ -239,9 +239,11 @@ export class InventoryService {
       await this.realtime?.publishStock({
         movimientoId: result.id,
         productoId: dto.productoId,
+        nombre: nombreProducto,
         tipo: dto.tipo,
         cantidad: dto.cantidad,
         stockActual: result.stockActual,
+        usuarioId,
         fecha: result.fecha,
       });
 

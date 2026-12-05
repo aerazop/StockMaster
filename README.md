@@ -66,7 +66,7 @@ token obtenido en `POST /api/auth/login` se envia en el handshake:
 
 | Evento | Quien lo recibe | Contenido |
 | --- | --- | --- |
-| `inventory:stock-updated` | Todos los usuarios conectados | movimientoId, productoId, tipo, cantidad, stockActual, fecha |
+| `inventory:stock-updated` | Todos los usuarios conectados | movimientoId, productoId, nombre, tipo, cantidad, stockActual, responsable (id, nombre), fecha |
 | `inventory:low-stock` | ADMIN y BODEGUERO | productoId, nombre, stockActual, umbral |
 | `users:presence-updated` | ADMIN | lista de id, nombre, rol, conectadoDesde |
 
