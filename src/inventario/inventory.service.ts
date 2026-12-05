@@ -1,4 +1,4 @@
-import { Injectable, ConflictException, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, BadRequestException, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { User, Role } from '../entities/usuario.entity';
@@ -11,6 +11,7 @@ import { CreateMovementDto } from '../dto/create-movement.dto';
 import { PageDto } from '../dto/page.dto';
 import { handleUnique } from '../auth/auth.service';
 import { MailService } from '../notificaciones/mail.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 // Calcula el nuevo stock y evita cantidades inválidas o existencias negativas
 export function nextStock(
@@ -53,6 +54,9 @@ export class InventoryService {
     private readonly mail: MailService,
     // RF-04: Obtiene el umbral desde las variables de entorno
     private readonly config: ConfigService,
+    // RF-01: Publica los cambios de inventario por WebSocket
+    @Optional()
+    private readonly realtime?: RealtimeGateway,
   ) {}
 
   // Registra categorías y permite consultarlas por páginas
@@ -222,11 +226,46 @@ export class InventoryService {
         ...movement,
         stockActual: product.stock,
         alertarStockBajo,
+        nombreProducto: product.nombre,
       };
     });
 
     // El indicador de alerta es interno y no se devuelve en la API
-    const { alertarStockBajo, ...result } = transactionResult;
+    const { alertarStockBajo, nombreProducto, ...result } =
+      transactionResult;
+
+    // RF-01: Avisa en vivo solo cuando la transacción ya se confirmó
+    try {
+      await this.realtime?.publishStock({
+        movimientoId: result.id,
+        productoId: dto.productoId,
+        nombre: nombreProducto,
+        tipo: dto.tipo,
+        cantidad: dto.cantidad,
+        stockActual: result.stockActual,
+        usuarioId,
+        fecha: result.fecha,
+      });
+
+      // RF-02: Toda salida que deje el stock en el umbral o menos alerta
+      if (
+        dto.tipo === MovementType.SALIDA &&
+        result.stockActual <= umbral
+      ) {
+        await this.realtime?.publishLowStock({
+          productoId: dto.productoId,
+          nombre: nombreProducto,
+          stockActual: result.stockActual,
+          umbral,
+        });
+      }
+    } catch (error) {
+      // Un fallo del aviso en vivo no revierte el movimiento
+      this.logger.error(
+        'No se pudo publicar el movimiento en tiempo real',
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
 
     // RF-03: Envía el comprobante después de confirmar la transacción
     try {
