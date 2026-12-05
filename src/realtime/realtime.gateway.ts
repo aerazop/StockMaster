@@ -24,6 +24,13 @@ export interface StockUpdate {
   fecha: Date;
 }
 
+export interface LowStockEvent {
+  productoId: number;
+  nombre: string;
+  stockActual: number;
+  umbral: number;
+}
+
 interface OnlineUser {
   id: number;
   nombre: string;
@@ -171,6 +178,15 @@ export class RealtimeGateway
       ...update,
       responsable: { id: usuarioId, nombre: user?.nombre ?? null },
     });
+  }
+
+  // RF-02: Alerta únicamente a las salas ADMIN y BODEGUERO
+  async publishLowStock(alert: LowStockEvent) {
+    // El rol se vuelve a consultar por si cambió después de conectarse
+    await this.syncRoles();
+    this.server
+      .to([roleRoom(Role.ADMIN), roleRoom(Role.BODEGUERO)])
+      .emit('inventory:low-stock', alert);
   }
 
   // RF-01: Envía la lista de usuarios en línea únicamente a los ADMIN

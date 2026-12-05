@@ -246,6 +246,19 @@ export class InventoryService {
         usuarioId,
         fecha: result.fecha,
       });
+
+      // RF-02: Toda salida que deje el stock en el umbral o menos alerta
+      if (
+        dto.tipo === MovementType.SALIDA &&
+        result.stockActual <= umbral
+      ) {
+        await this.realtime?.publishLowStock({
+          productoId: dto.productoId,
+          nombre: nombreProducto,
+          stockActual: result.stockActual,
+          umbral,
+        });
+      }
     } catch (error) {
       // Un fallo del aviso en vivo no revierte el movimiento
       this.logger.error(
