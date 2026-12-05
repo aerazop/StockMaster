@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { createCorsOptions } from './config/cors.config';
+import { CorsIoAdapter } from './config/socket-io.adapter';
 
 async function bootstrap() {
   // Inicia NestJS utilizando el módulo principal
@@ -12,6 +13,11 @@ async function bootstrap() {
   // RNF-02: Aplica la política CORS configurada en .env
   app.enableCors(
     createCorsOptions(process.env.CORS_ORIGINS ?? ''),
+  );
+
+  // RF-01: Activa Socket.IO con la misma política de orígenes
+  app.useWebSocketAdapter(
+    new CorsIoAdapter(app, process.env.CORS_ORIGINS ?? ''),
   );
 
   // Agrega /api al inicio de todos los endpoints

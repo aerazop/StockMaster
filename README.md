@@ -57,6 +57,22 @@ IP. Ambos limites y sus ventanas se pueden ajustar en `.env` con
 `LOGIN_RATE_LIMIT_TTL_MS` (ventanas expresadas en milisegundos). Al exceder un
 limite, la API responde `429 Too Many Requests` e incluye `Retry-After`.
 
+## WebSockets (RF-01)
+
+El servidor Socket.IO comparte el puerto de la API (http://localhost:3000). El
+token obtenido en `POST /api/auth/login` se envia en el handshake:
+
+    const socket = io('http://localhost:3000', { auth: { token } });
+
+| Evento | Quien lo recibe | Contenido |
+| --- | --- | --- |
+| `inventory:stock-updated` | Todos los usuarios conectados | movimientoId, productoId, tipo, cantidad, stockActual, fecha |
+| `users:presence-updated` | ADMIN | lista de id, nombre, rol, conectadoDesde |
+
+Sin un token valido la conexion se rechaza con `No autorizado`. El rol se
+consulta en la base de datos y el cliente no puede elegir sala. Los navegadores
+solo pueden conectarse desde un origen incluido en `CORS_ORIGINS`.
+
 ## Base de datos
 
 La configuracion y el esquema SQL deben prepararse localmente.
